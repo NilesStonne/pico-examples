@@ -10,6 +10,7 @@ target_compile_definitions(pio_hub75 PRIVATE
 )
 
 target_link_libraries(pio_hub75 PRIVATE pico_stdlib hardware_pio)
+pico_enable_stdio_usb(pio_hub75 1)
 pico_add_extra_outputs(pio_hub75)
 
 # add url via pico_set_program_url

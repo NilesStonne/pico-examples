@@ -25,18 +25,18 @@ G1 - GPIO4
 B1 - GPIO5
 
 Must be contiguous, somewhat ok to change order:
-A - GPIO6
-B - GPIO7
-C - GPIO8
-D - GPIO9
-E - GPIO10
+A - GPIO6   # 18
+B - GPIO7   # 19
+C - GPIO8   # 20
+D - GPIO9   # 21
+E - GPIO10  # 22
 
 Can be anywhere:
-CLK - GPIO11
+CLK - GPIO11   # 13
 
 Must be contiguous, in order:
-STB - GPIO12
-OEn - GPIO13
+STB - GPIO12   # 6
+OEn - GPIO13   # 7
 ```
 
 This is a 1/32nd scan panel. The inputs A, B, C, D, E select one of 32 rows, starting at the top and working down (assuming the first pixel to be shifted is the one on the left of the screen, even though this is the "far end" of the shift register). R0, B0, G0 contain pixel data for the upper half of the screen. R1, G1, B1 contain pixel data for the lower half of the screen, which is scanned simultaneously with the upper half.

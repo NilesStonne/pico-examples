@@ -1,0 +1,635 @@
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from PIL import Image, ImageTk
+import os
+
+class ImageCropperApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Image Cropper and RGB565 Exporter")
+        self.root.geometry("1200x800") # Set initial window size
+
+        self.original_image = None
+        self.transformed_image = None # PIL Image object after transformations
+        self.display_image_tk = None  # ImageTk for display on canvas
+
+        self.zoom_scale = 1.0
+        self.offset_x = 0
+        self.offset_y = 0
+
+        self.selection_rect = {'x': 0, 'y': 0, 'width': 0, 'height': 0, 'aspectRatio': 'none'}
+        self.selected_image_data = None # PIL Image object of the 128x64/64x128 selection
+
+        self.is_panning = False
+        self.last_mouse_x = 0
+        self.last_mouse_y = 0
+
+        self.is_drawing_new_selection = False
+        self.new_selection_start_x = 0
+        self.new_selection_start_y = 0
+
+        self.is_dragging_existing_selection = False
+        self.initial_selection_mouse_offset_x = 0
+        self.initial_selection_mouse_offset_y = 0
+
+        self.is_resizing = False
+        self.active_handle = None # 'tl', 'tr', 'bl', 'br'
+        self.fixed_point_x = 0
+        self.fixed_point_y = 0
+
+        self.create_widgets()
+        self.reset_view_and_selection() # Initial state
+
+    def create_widgets(self):
+        # --- Control Frame ---
+        control_frame = tk.Frame(self.root, bd=2, relief=tk.RAISED, padx=10, pady=10, bg="#e0e0e0")
+        control_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
+
+        tk.Button(control_frame, text="Select Image", command=self.load_image,
+                  font=("Inter", 10), bg="#3b82f6", fg="white", activebackground="#2563eb", activeforeground="white", relief=tk.RAISED, bd=2).pack(side=tk.LEFT, padx=5, pady=5)
+        
+        self.export_button = tk.Button(control_frame, text="Export Selected Area (RGB565)", command=self.export_rgb565, state=tk.DISABLED,
+                                       font=("Inter", 10), bg="#10b981", fg="white", activebackground="#059669", activeforeground="white", relief=tk.RAISED, bd=2)
+        self.export_button.pack(side=tk.LEFT, padx=5, pady=5)
+
+        # --- Transformation Buttons ---
+        transform_frame = tk.Frame(self.root, bd=2, relief=tk.RAISED, padx=10, pady=10, bg="#e0e0e0")
+        transform_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
+
+        self.flip_h_button = tk.Button(transform_frame, text="Flip Horizontal", command=self.flip_horizontal, state=tk.DISABLED,
+                                      font=("Inter", 10), bg="#6b7280", fg="white", activebackground="#4b5563", activeforeground="white", relief=tk.RAISED, bd=2)
+        self.flip_h_button.pack(side=tk.LEFT, padx=5, pady=5)
+
+        self.flip_v_button = tk.Button(transform_frame, text="Flip Vertical", command=self.flip_vertical, state=tk.DISABLED,
+                                      font=("Inter", 10), bg="#6b7280", fg="white", activebackground="#4b5563", activeforeground="white", relief=tk.RAISED, bd=2)
+        self.flip_v_button.pack(side=tk.LEFT, padx=5, pady=5)
+
+        self.rotate_button = tk.Button(transform_frame, text="Rotate 90° Clockwise", command=self.rotate_clockwise, state=tk.DISABLED,
+                                      font=("Inter", 10), bg="#6b7280", fg="white", activebackground="#4b5563", activeforeground="white", relief=tk.RAISED, bd=2)
+        self.rotate_button.pack(side=tk.LEFT, padx=5, pady=5)
+
+        # --- Main Canvas and Previews Frame ---
+        main_content_frame = tk.Frame(self.root, bg="#f3f4f6")
+        main_content_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=10)
+        main_content_frame.grid_rowconfigure(0, weight=1)
+        main_content_frame.grid_columnconfigure(0, weight=3) # Main canvas takes 3/4 width
+        main_content_frame.grid_columnconfigure(1, weight=1) # Previews take 1/4 width
+
+        # Main Canvas
+        self.main_canvas = tk.Canvas(main_content_frame, bg="white", bd=2, relief=tk.SUNKEN)
+        self.main_canvas.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
+
+        # Bind events for main canvas
+        self.main_canvas.bind("<ButtonPress-1>", self.on_mouse_down) # Left click for selection/drag/resize
+        self.main_canvas.bind("<ButtonPress-3>", self.on_mouse_down) # Right click for pan
+        self.main_canvas.bind("<B1-Motion>", self.on_mouse_move) # Left drag
+        self.main_canvas.bind("<B3-Motion>", self.on_mouse_move) # Right drag
+        self.main_canvas.bind("<ButtonRelease-1>", self.on_mouse_up)
+        self.main_canvas.bind("<ButtonRelease-3>", self.on_mouse_up)
+        self.main_canvas.bind("<MouseWheel>", self.on_mouse_wheel) # For Windows/macOS
+        self.main_canvas.bind("<Button-4>", self.on_mouse_wheel) # For Linux (scroll up)
+        self.main_canvas.bind("<Button-5>", self.on_mouse_wheel) # For Linux (scroll down)
+
+        # Selection rectangle and handles (drawn on canvas)
+        self.selection_id = None
+        self.handle_ids = {}
+
+        # Previews Frame
+        preview_frame = tk.Frame(main_content_frame, bg="#f3f4f6")
+        preview_frame.grid(row=0, column=1, sticky="nsew", padx=5, pady=5)
+        preview_frame.grid_rowconfigure(0, weight=1)
+        preview_frame.grid_rowconfigure(1, weight=1)
+
+        # 1x Preview
+        preview1x_container = tk.Frame(preview_frame, bg="#ffffff", bd=2, relief=tk.SUNKEN, padx=5, pady=5)
+        preview1x_container.pack(fill=tk.BOTH, expand=True, pady=5)
+        tk.Label(preview1x_container, text="1x Preview (128x64 / 64x128)", font=("Inter", 10, "bold"), bg="#ffffff").pack(pady=2)
+        self.preview1x_canvas = tk.Canvas(preview1x_container, width=128, height=64, bg="white", bd=1, relief=tk.SOLID)
+        self.preview1x_canvas.pack(pady=5)
+        self.preview1x_dims_label = tk.Label(preview1x_container, text="", font=("Inter", 8), bg="#ffffff")
+        self.preview1x_dims_label.pack(pady=2)
+
+        # 2x Preview
+        preview2x_container = tk.Frame(preview_frame, bg="#ffffff", bd=2, relief=tk.SUNKEN, padx=5, pady=5)
+        preview2x_container.pack(fill=tk.BOTH, expand=True, pady=5)
+        tk.Label(preview2x_container, text="2x Preview", font=("Inter", 10, "bold"), bg="#ffffff").pack(pady=2)
+        self.preview2x_canvas = tk.Canvas(preview2x_container, width=256, height=128, bg="white", bd=1, relief=tk.SOLID)
+        self.preview2x_canvas.pack(pady=5)
+        self.preview2x_dims_label = tk.Label(preview2x_container, text="", font=("Inter", 8), bg="#ffffff")
+        self.preview2x_dims_label.pack(pady=2)
+
+        # Bind canvas resize event for initial drawing and window resizing
+        self.main_canvas.bind("<Configure>", self.on_canvas_configure)
+
+    def on_canvas_configure(self, event):
+        # This is called when the canvas size changes (e.g., window resize)
+        self.draw_canvas()
+
+    def load_image(self):
+        file_path = filedialog.askopenfilename(filetypes=[("Image files", "*.png;*.jpg;*.jpeg;*.gif;*.bmp")])
+        if not file_path:
+            return
+
+        try:
+            self.original_image = Image.open(file_path).convert("RGB")
+            self.transformed_image = self.original_image.copy() # Start with a copy of the original
+            self.reset_view_and_selection()
+            self.set_transform_buttons_state(True)
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to load image: {e}")
+            self.original_image = None
+            self.transformed_image = None
+            self.reset_view_and_selection()
+            self.set_transform_buttons_state(False)
+
+    def draw_canvas(self):
+        self.main_canvas.delete("all")
+        if not self.transformed_image:
+            return
+
+        canvas_width = self.main_canvas.winfo_width()
+        canvas_height = self.main_canvas.winfo_height()
+
+        img_width = self.transformed_image.width * self.zoom_scale
+        img_height = self.transformed_image.height * self.zoom_scale
+
+        # Adjust offset to keep image within bounds or centered
+        if img_width > canvas_width:
+            self.offset_x = max(min(self.offset_x, 0), canvas_width - img_width)
+        else:
+            self.offset_x = (canvas_width - img_width) / 2
+
+        if img_height > canvas_height:
+            self.offset_y = max(min(self.offset_y, 0), canvas_height - img_height)
+        else:
+            self.offset_y = (canvas_height - img_height) / 2
+
+        # Create a scaled version of the transformed image for display
+        display_img_pil = self.transformed_image.resize((int(img_width), int(img_height)), Image.LANCZOS)
+        self.display_image_tk = ImageTk.PhotoImage(display_img_pil)
+        self.main_canvas.create_image(self.offset_x, self.offset_y, anchor=tk.NW, image=self.display_image_tk)
+
+        # Draw selection rectangle and handles
+        if self.selection_rect['width'] > 0 and self.selection_rect['height'] > 0:
+            canvas_x1 = self.selection_rect['x'] * self.zoom_scale + self.offset_x
+            canvas_y1 = self.selection_rect['y'] * self.zoom_scale + self.offset_y
+            canvas_x2 = canvas_x1 + self.selection_rect['width'] * self.zoom_scale
+            canvas_y2 = canvas_y1 + self.selection_rect['height'] * self.zoom_scale
+
+            self.selection_id = self.main_canvas.create_rectangle(
+                canvas_x1, canvas_y1, canvas_x2, canvas_y2,
+                outline="#3b82f6", dash=(4, 2), width=2, tags="selection"
+            )
+
+            handle_size = 12
+            handle_offset = handle_size / 2
+
+            # Clear previous handles
+            for tag in self.handle_ids.values():
+                self.main_canvas.delete(tag)
+            self.handle_ids = {}
+
+            # Draw handles
+            self.handle_ids['tl'] = self.main_canvas.create_oval(
+                canvas_x1 - handle_offset, canvas_y1 - handle_offset,
+                canvas_x1 + handle_offset, canvas_y1 + handle_offset,
+                fill="#3b82f6", outline="white", width=1, tags="handle_tl"
+            )
+            self.handle_ids['tr'] = self.main_canvas.create_oval(
+                canvas_x2 - handle_offset, canvas_y1 - handle_offset,
+                canvas_x2 + handle_offset, canvas_y1 + handle_offset,
+                fill="#3b82f6", outline="white", width=1, tags="handle_tr"
+            )
+            self.handle_ids['bl'] = self.main_canvas.create_oval(
+                canvas_x1 - handle_offset, canvas_y2 - handle_offset,
+                canvas_x1 + handle_offset, canvas_y2 + handle_offset,
+                fill="#3b82f6", outline="white", width=1, tags="handle_bl"
+            )
+            self.handle_ids['br'] = self.main_canvas.create_oval(
+                canvas_x2 - handle_offset, canvas_y2 - handle_offset,
+                canvas_x2 + handle_offset, canvas_y2 + handle_offset,
+                fill="#3b82f6", outline="white", width=1, tags="handle_br"
+            )
+
+            # Bring selection and handles to front
+            self.main_canvas.tag_raise("selection")
+            self.main_canvas.tag_raise("handle_tl")
+            self.main_canvas.tag_raise("handle_tr")
+            self.main_canvas.tag_raise("handle_bl")
+            self.main_canvas.tag_raise("handle_br")
+
+    def draw_previews(self):
+        self.preview1x_canvas.delete("all")
+        self.preview2x_canvas.delete("all")
+        self.preview1x_dims_label.config(text="")
+        self.preview2x_dims_label.config(text="")
+
+        if not self.selected_image_data:
+            return
+
+        target_width = self.selected_image_data.width
+        target_height = self.selected_image_data.height
+
+        # 1x Preview
+        preview1x_img_tk = ImageTk.PhotoImage(self.selected_image_data)
+        self.preview1x_canvas.config(width=target_width, height=target_height)
+        self.preview1x_canvas.create_image(0, 0, anchor=tk.NW, image=preview1x_img_tk)
+        self.preview1x_canvas.image = preview1x_img_tk # Keep reference
+        self.preview1x_dims_label.config(text=f"{target_width}x{target_height}")
+
+        # 2x Preview
+        scaled_2x_img = self.selected_image_data.resize((target_width * 2, target_height * 2), Image.NEAREST)
+        preview2x_img_tk = ImageTk.PhotoImage(scaled_2x_img)
+        self.preview2x_canvas.config(width=target_width * 2, height=target_height * 2)
+        self.preview2x_canvas.create_image(0, 0, anchor=tk.NW, image=preview2x_img_tk)
+        self.preview2x_canvas.image = preview2x_img_tk # Keep reference
+        self.preview2x_dims_label.config(text=f"{target_width * 2}x{target_height * 2}")
+
+    def reset_view_and_selection(self):
+        if not self.transformed_image:
+            self.zoom_scale = 1.0
+            self.offset_x = 0
+            self.offset_y = 0
+        else:
+            canvas_width = self.main_canvas.winfo_width()
+            canvas_height = self.main_canvas.winfo_height()
+            if canvas_width == 0 or canvas_height == 0: # Canvas not yet configured
+                self.root.after(100, self.reset_view_and_selection) # Retry after a short delay
+                return
+
+            self.zoom_scale = min(canvas_width / self.transformed_image.width,
+                                  canvas_height / self.transformed_image.height)
+            self.offset_x = (canvas_width - self.transformed_image.width * self.zoom_scale) / 2
+            self.offset_y = (canvas_height - self.transformed_image.height * self.zoom_scale) / 2
+
+        self.selection_rect = {'x': 0, 'y': 0, 'width': 0, 'height': 0, 'aspectRatio': 'none'}
+        self.selected_image_data = None
+        self.draw_canvas()
+        self.draw_previews()
+        self.export_button.config(state=tk.DISABLED)
+
+    def set_transform_buttons_state(self, enabled):
+        state = tk.NORMAL if enabled else tk.DISABLED
+        self.flip_h_button.config(state=state)
+        self.flip_v_button.config(state=state)
+        self.rotate_button.config(state=state)
+
+    # --- Image Transformation Methods ---
+    def apply_transform(self, transform_func):
+        if self.transformed_image:
+            self.transformed_image = transform_func(self.transformed_image)
+            self.reset_view_and_selection()
+
+    def flip_horizontal(self):
+        self.apply_transform(lambda img: img.transpose(Image.FLIP_LEFT_RIGHT))
+
+    def flip_vertical(self):
+        self.apply_transform(lambda img: img.transpose(Image.FLIP_TOP_BOTTOM))
+
+    def rotate_clockwise(self):
+        self.apply_transform(lambda img: img.transpose(Image.ROTATE_270)) # ROTATE_270 is 90 deg clockwise
+
+    # --- Canvas Interaction ---
+    def get_image_coords(self, canvas_x, canvas_y):
+        """Converts canvas coordinates to image coordinates."""
+        img_x = (canvas_x - self.offset_x) / self.zoom_scale
+        img_y = (canvas_y - self.offset_y) / self.zoom_scale
+        return img_x, img_y
+
+    def on_mouse_down(self, event):
+        if not self.transformed_image:
+            return
+
+        self.is_panning = False
+        self.is_drawing_new_selection = False
+        self.is_dragging_existing_selection = False
+        self.is_resizing = False
+        self.active_handle = None
+
+        mouse_x, mouse_y = event.x, event.y
+
+        # Check if clicking on a handle
+        handle_size = 12
+        for handle_tag in ["handle_tl", "handle_tr", "handle_bl", "handle_br"]:
+            item_ids = self.main_canvas.find_withtag(handle_tag)
+            if item_ids:
+                x1, y1, x2, y2 = self.main_canvas.coords(item_ids[0])
+                if x1 <= mouse_x <= x2 and y1 <= mouse_y <= y2:
+                    self.is_resizing = True
+                    self.active_handle = handle_tag.replace("handle_", "")
+                    
+                    # Determine fixed point (opposite corner) in image coordinates
+                    if self.active_handle == 'tl':
+                        self.fixed_point_x = self.selection_rect['x'] + self.selection_rect['width']
+                        self.fixed_point_y = self.selection_rect['y'] + self.selection_rect['height']
+                    elif self.active_handle == 'tr':
+                        self.fixed_point_x = self.selection_rect['x']
+                        self.fixed_point_y = self.selection_rect['y'] + self.selection_rect['height']
+                    elif self.active_handle == 'bl':
+                        self.fixed_point_x = self.selection_rect['x'] + self.selection_rect['width']
+                        self.fixed_point_y = self.selection_rect['y']
+                    elif self.active_handle == 'br':
+                        self.fixed_point_x = self.selection_rect['x']
+                        self.fixed_point_y = self.selection_rect['y']
+                    
+                    self.main_canvas.config(cursor=self.get_handle_cursor(self.active_handle))
+                    return
+
+        # Check if clicking inside existing selection (for dragging)
+        if self.selection_id:
+            x1, y1, x2, y2 = self.main_canvas.coords(self.selection_id)
+            if x1 <= mouse_x <= x2 and y1 <= mouse_y <= y2:
+                self.is_dragging_existing_selection = True
+                self.initial_selection_mouse_offset_x = mouse_x - x1
+                self.initial_selection_mouse_offset_y = mouse_y - y1
+                self.main_canvas.config(cursor="fleur") # Move cursor
+                return
+
+        # If not resizing or dragging, then it's either a new selection or panning
+        if event.num == 1: # Left mouse button
+            self.is_drawing_new_selection = True
+            self.new_selection_start_x, self.new_selection_start_y = mouse_x, mouse_y
+            self.selection_rect = {'x': 0, 'y': 0, 'width': 0, 'height': 0, 'aspectRatio': 'none'}
+            self.selected_image_data = None
+            self.export_button.config(state=tk.DISABLED)
+            self.draw_previews() # Clear previews
+            self.main_canvas.config(cursor="crosshair")
+        elif event.num == 3: # Right mouse button
+            self.is_panning = True
+            self.last_mouse_x, self.last_mouse_y = mouse_x, mouse_y
+            self.main_canvas.config(cursor="hand2") # Grabbing cursor
+
+    def on_mouse_move(self, event):
+        if not self.transformed_image:
+            return
+
+        mouse_x, mouse_y = event.x, event.y
+
+        if self.is_panning:
+            dx = mouse_x - self.last_mouse_x
+            dy = mouse_y - self.last_mouse_y
+            self.offset_x += dx
+            self.offset_y += dy
+            self.last_mouse_x, self.last_mouse_y = mouse_x, mouse_y
+            self.draw_canvas()
+        elif self.is_dragging_existing_selection:
+            # Calculate new top-left corner of selection in canvas coordinates
+            new_canvas_x = mouse_x - self.initial_selection_mouse_offset_x
+            new_canvas_y = mouse_y - self.initial_selection_mouse_offset_y
+
+            # Convert back to transformed image coordinates
+            new_selection_img_x, new_selection_img_y = self.get_image_coords(new_canvas_x, new_canvas_y)
+
+            # Clamp to transformed image boundaries
+            new_selection_img_x = max(0, min(new_selection_img_x, self.transformed_image.width - self.selection_rect['width']))
+            new_selection_img_y = max(0, min(new_selection_img_y, self.transformed_image.height - self.selection_rect['height']))
+
+            self.selection_rect['x'] = new_selection_img_x
+            self.selection_rect['y'] = new_selection_img_y
+            self.draw_canvas()
+        elif self.is_resizing:
+            current_img_x, current_img_y = self.get_image_coords(mouse_x, mouse_y)
+
+            new_x = self.selection_rect['x']
+            new_y = self.selection_rect['y']
+            new_width = self.selection_rect['width']
+            new_height = self.selection_rect['height']
+
+            aspect_ratio_val = 2 if self.selection_rect['aspectRatio'] == '2:1' else 0.5
+
+            if self.active_handle == 'tl':
+                new_x = current_img_x
+                new_y = current_img_y
+                new_width = self.fixed_point_x - new_x
+                new_height = self.fixed_point_y - new_y
+            elif self.active_handle == 'tr':
+                new_x = self.fixed_point_x
+                new_y = current_img_y
+                new_width = current_img_x - new_x
+                new_height = self.fixed_point_y - new_y
+            elif self.active_handle == 'bl':
+                new_x = current_img_x
+                new_y = self.fixed_point_y
+                new_width = self.fixed_point_x - new_x
+                new_height = current_img_y - new_y
+            elif self.active_handle == 'br':
+                new_x = self.fixed_point_x
+                new_y = self.fixed_point_y
+                new_width = current_img_x - new_x
+                new_height = current_img_y - new_y
+
+            # Ensure positive width/height, adjust origin if necessary
+            if new_width < 0:
+                new_x += new_width
+                new_width = abs(new_width)
+            if new_height < 0:
+                new_y += new_height
+                new_height = abs(new_height)
+
+            # Enforce aspect ratio
+            if self.selection_rect['aspectRatio'] == '2:1':
+                new_height = new_width / aspect_ratio_val
+            else: # '1:2'
+                new_width = new_height / aspect_ratio_val
+
+            # Clamp to transformed image boundaries
+            new_x = max(0, min(new_x, self.transformed_image.width))
+            new_y = max(0, min(new_y, self.transformed_image.height))
+            new_width = min(new_width, self.transformed_image.width - new_x)
+            new_height = min(new_height, self.transformed_image.height - new_y)
+
+            self.selection_rect['x'] = new_x
+            self.selection_rect['y'] = new_y
+            self.selection_rect['width'] = new_width
+            self.selection_rect['height'] = new_height
+            self.draw_canvas()
+        elif self.is_drawing_new_selection:
+            current_selection_width = mouse_x - self.new_selection_start_x
+            current_selection_height = mouse_y - self.new_selection_start_y
+
+            target_ratio_2_1 = 2
+            target_ratio_1_2 = 0.5
+
+            effective_width = current_selection_width
+            effective_height = current_selection_height
+
+            if abs(current_selection_width) > abs(current_selection_height):
+                effective_height = current_selection_width / target_ratio_2_1
+                self.selection_rect['aspectRatio'] = '2:1'
+            else:
+                effective_width = current_selection_height / target_ratio_1_2
+                self.selection_rect['aspectRatio'] = '1:2'
+
+            final_width = abs(effective_width)
+            final_height = abs(effective_height)
+            final_x_canvas = min(self.new_selection_start_x, self.new_selection_start_x + effective_width)
+            final_y_canvas = min(self.new_selection_start_y, self.new_selection_start_y + effective_height)
+
+            # Convert canvas coordinates to image coordinates
+            temp_selection_img_x, temp_selection_img_y = self.get_image_coords(final_x_canvas, final_y_canvas)
+            temp_selection_img_width = final_width / self.zoom_scale
+            temp_selection_img_height = final_height / self.zoom_scale
+
+            # Clamp to transformed image boundaries
+            temp_selection_img_x = max(0, temp_selection_img_x)
+            temp_selection_img_y = max(0, temp_selection_img_y)
+            temp_selection_img_width = min(temp_selection_img_width, self.transformed_image.width - temp_selection_img_x)
+            temp_selection_img_height = min(temp_selection_img_height, self.transformed_image.height - temp_selection_img_y)
+
+            self.selection_rect['x'] = temp_selection_img_x
+            self.selection_rect['y'] = temp_selection_img_y
+            self.selection_rect['width'] = temp_selection_img_width
+            self.selection_rect['height'] = temp_selection_img_height
+            self.draw_canvas()
+
+    def on_mouse_up(self, event):
+        self.is_panning = False
+        self.is_drawing_new_selection = False
+        self.is_dragging_existing_selection = False
+        self.is_resizing = False
+        self.active_handle = None
+        self.main_canvas.config(cursor="arrow") # Default cursor
+
+        if self.selection_rect['width'] > 0 and self.selection_rect['height'] > 0:
+            self.process_selection()
+        else:
+            self.draw_previews()
+            self.export_button.config(state=tk.DISABLED)
+
+    def on_mouse_wheel(self, event):
+        if not self.transformed_image:
+            return
+
+        zoom_factor = 1.1
+        mouse_x, mouse_y = event.x, event.y
+
+        old_zoom_scale = self.zoom_scale
+        if event.delta > 0 or event.num == 4: # Zoom in
+            self.zoom_scale *= zoom_factor
+        else: # Zoom out
+            self.zoom_scale /= zoom_factor
+
+        self.zoom_scale = max(0.1, min(self.zoom_scale, 10.0)) # Clamp zoom
+
+        # Adjust offset to zoom towards mouse pointer
+        self.offset_x = mouse_x - ((mouse_x - self.offset_x) / old_zoom_scale) * self.zoom_scale
+        self.offset_y = mouse_y - ((mouse_y - self.offset_y) / old_zoom_scale) * self.zoom_scale
+        
+        self.draw_canvas()
+
+    def get_handle_cursor(self, handle_id):
+        """Returns the appropriate cursor for a given handle."""
+        if handle_id == 'tl' or handle_id == 'br':
+            return "sizing nwse"
+        elif handle_id == 'tr' or handle_id == 'bl':
+            return "sizing nesw"
+        return "arrow"
+
+    def process_selection(self):
+        if not self.transformed_image or self.selection_rect['width'] <= 0 or self.selection_rect['height'] <= 0:
+            self.selected_image_data = None
+            self.draw_previews()
+            self.export_button.config(state=tk.DISABLED)
+            return
+
+        # Ensure selection coordinates are integers for Pillow's crop
+        x = int(self.selection_rect['x'])
+        y = int(self.selection_rect['y'])
+        width = int(self.selection_rect['width'])
+        height = int(self.selection_rect['height'])
+
+        # Clamp selection to image bounds before cropping
+        x = max(0, x)
+        y = max(0, y)
+        width = min(width, self.transformed_image.width - x)
+        height = min(height, self.transformed_image.height - y)
+
+        if width <= 0 or height <= 0:
+            self.selected_image_data = None
+            self.draw_previews()
+            self.export_button.config(state=tk.DISABLED)
+            return
+
+        cropped_img = self.transformed_image.crop((x, y, x + width, y + height))
+
+        target_width, target_height = 128, 64
+        if self.selection_rect['aspectRatio'] == '1:2':
+            target_width, target_height = 64, 128
+        
+        self.selected_image_data = cropped_img.resize((target_width, target_height), Image.LANCZOS)
+        self.draw_previews()
+        self.export_button.config(state=tk.NORMAL)
+
+    def export_rgb565(self):
+        if not self.selected_image_data:
+            messagebox.showinfo("Info", "Please select an area first.")
+            return
+
+        pixel_data = self.selected_image_data.getdata() # Get pixel data as list of (R, G, B) tuples
+        width = self.selected_image_data.width
+        height = self.selected_image_data.height
+
+        rgb565_bytes = []
+        for r, g, b in pixel_data:
+            # Convert RGB888 to RGB565
+            r5 = r >> 3
+            g6 = g >> 2
+            b5 = b >> 3
+            rgb565 = (r5 << 11) | (g6 << 5) | b5
+
+            # Store as Little Endian (LSB first, then MSB)
+            rgb565_bytes.append(rgb565 & 0xFF)         # LSB
+            rgb565_bytes.append((rgb565 >> 8) & 0xFF)  # MSB
+
+        initial_filename = "image"
+        if self.original_image and hasattr(self, 'original_file_name'):
+            initial_filename = os.path.splitext(self.original_file_name)[0]
+
+        file_name_suggestion = f"{initial_filename}_{width}x{height}_rgb565.h"
+
+        file_path = filedialog.asksaveasfilename(
+            defaultextension=".h",
+            filetypes=[("Header files", "*.h")],
+            initialfile=file_name_suggestion
+        )
+
+        if not file_path:
+            return
+
+        # Get the base name for the #ifndef/#define guards
+        base_name = os.path.splitext(os.path.basename(file_path))[0].upper().replace('.', '_').replace('-', '_')
+
+        file_content = f"#ifndef {base_name}_H\n"
+        file_content += f"#define {base_name}_H\n\n"
+        file_content += "#include <stdint.h>\n\n"
+        file_content += f"// Image: {initial_filename}\n"
+        file_content += f"// Resolution: {width}x{height}\n"
+        file_content += "// Format: RGB565 (Little Endian)\n"
+        file_content += "// Generated by Image Cropper and RGB565 Exporter Tool\n\n"
+        file_content += f"static const uint8_t __attribute__((aligned(4))) {base_name.lower()}_data[] = {{\n"
+
+        # Format byte array into hex strings, 16 bytes per line
+        for i in range(len(rgb565_bytes)):
+            if i % 16 == 0:
+                file_content += '    ' # Indent
+            file_content += f"0x{rgb565_bytes[i]:02x}"
+            if i < len(rgb565_bytes) - 1:
+                file_content += ', '
+            if (i + 1) % 16 == 0 and i < len(rgb565_bytes) - 1:
+                file_content += '\n'
+        file_content += "\n};\n\n"
+        file_content += f"#endif // {base_name}_H\n"
+
+        try:
+            with open(file_path, 'w') as f:
+                f.write(file_content)
+            messagebox.showinfo("Success", f"Image data exported to {os.path.basename(file_path)}")
+        except Exception as e:
+            messagebox.showerror("Error", f"Failed to save file: {e}")
+
+# Main application entry point
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = ImageCropperApp(root)
+    root.mainloop()
+
