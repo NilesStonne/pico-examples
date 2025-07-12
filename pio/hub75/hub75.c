@@ -17,6 +17,7 @@
 #include "ZeldaLogo.h"
 #include "rainbowripple_128x64_rgb565.h"
 #include "demovideo.h"
+//#include "demovideo_overlay.h"
 
 #define DATA_BASE_PIN 0
 #define DATA_N_PINS 6
@@ -55,6 +56,12 @@ int64_t next_img_callback(alarm_id_t id, __unused void *user_data)
     return 0;
 }
 
+typedef struct {
+    const uint16_t* imgptr;
+    const int frame_count;
+    const int frame_delay_ms;
+} img_data;
+
 int main() {
     stdio_init_all();
     int frame_count = 0;
@@ -79,27 +86,19 @@ int main() {
     //const uint16_t *img = (const uint16_t*)rainbowripple_128x64_rgb565_data;
     int current_img = 0;
     int current_frame = 0;
-    const uint16_t *imgs[] = {
-        (const uint16_t*)mountains_128x64,
-        (const uint16_t*)Dragon_Shield_128x64_rgb565,
-        (const uint16_t*)Anime_Girl_128x64_rgb565,
-        (const uint16_t*)zeldalogo_data,
-        (const uint16_t*)rainbowripple_128x64_rgb565_data,
-        (const uint16_t*)demovideo_frames_rgb565[0],
+    const img_data imgs[] = {
+        {(const uint16_t*)mountains_128x64 , 0, 0},
+        {(const uint16_t*)Dragon_Shield_128x64_rgb565, 0, 0},
+        {(const uint16_t*)Anime_Girl_128x64_rgb565, 0, 0},
+        {(const uint16_t*)zeldalogo_data, 0, 0},
+        {(const uint16_t*)rainbowripple_128x64_rgb565_data, 0, 0},
+        {(const uint16_t*)demovideo_frames_rgb565[0], 191, -10},
+        //{(const uint16_t*)demovideo_overlay_data[0], 192},
     };
-    const int IMG_COUNT = sizeof(imgs)/sizeof(uint16_t*);
-    const uint16_t *img = imgs[current_img];
+    const int IMG_COUNT = 6;//sizeof(imgs)/sizeof(img_data);
+    const uint16_t *img = imgs[current_img].imgptr;
 
-    const int frame_size = sizeof(zeldalogo_data);
-
-    const int frame_counts[] = {
-        0,
-        0,
-        0,
-        0,
-        0,
-        70
-    };
+    const int frame_size = 128*64;
 
     //struct repeating_timer timer;
     struct repeating_timer frame_timer;
@@ -110,29 +109,11 @@ int main() {
 
     while (1) {
         frame_count++;
-        if (next_img)
-        {
-            next_img = false;
-            current_frame = 0;
-            current_img = (current_img+1)%IMG_COUNT;
-            //printf("Selecting img %d",current_img);
-            img = imgs[current_img];
-            if (frame_counts[current_img]>0)
-            {
-                cancel_alarm(next_img_alarm);
-                add_repeating_timer_ms(-10, frame_timer_callback, NULL, &frame_timer);
-            }
-            else
-            {
-                next_img_alarm = add_alarm_in_ms(2000, next_img_callback, NULL, false);
-            }
-            //printf("FPS: %d\n",frame_count);
-            frame_count = 0;
-        }
+        
         if (next_frame)
         {
             next_frame = false;
-            if (current_frame<frame_counts[current_img])
+            if (current_frame<imgs[current_img].frame_count)
             {
                 current_frame++;
                 img += frame_size;
@@ -141,10 +122,29 @@ int main() {
             {
                 //printf("next_img from anim.");
                 current_frame = 0;
-                //cancel_repeating_timer(&frame_timer);
-                img = imgs[current_img];
-                //next_img = true;
+                cancel_repeating_timer(&frame_timer);
+                img = imgs[current_img].imgptr;
+                next_img = true;
             }
+        }
+        if (next_img)
+        {
+            next_img = false;
+            current_frame = 0;
+            current_img = (current_img+1)%IMG_COUNT;
+            //printf("Selecting img %d",current_img);
+            img = imgs[current_img].imgptr;
+            if (imgs[current_img].frame_count > 0)
+            {
+                cancel_alarm(next_img_alarm);
+                add_repeating_timer_ms(imgs[current_img].frame_delay_ms, frame_timer_callback, NULL, &frame_timer);
+            }
+            else
+            {
+                next_img_alarm = add_alarm_in_ms(2000, next_img_callback, NULL, false);
+            }
+            //printf("FPS: %d\n",frame_count);
+            frame_count = 0;
         }
         for (int rowsel = 0; rowsel < (1 << ROWSEL_N_PINS); ++rowsel) {
             for (int x = 0; x < WIDTH; ++x) {
