@@ -98,7 +98,7 @@ int main() {
     const int IMG_COUNT = 6;//sizeof(imgs)/sizeof(img_data);
     const uint16_t *img = imgs[current_img].imgptr;
 
-    const int frame_size = 128*64;
+    const int frame_size = WIDTH*HEIGHT;
 
     //struct repeating_timer timer;
     struct repeating_timer frame_timer;
