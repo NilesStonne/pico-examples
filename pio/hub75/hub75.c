@@ -11,12 +11,16 @@
 #include "hardware/pio.h"
 #include "hub75.pio.h"
 
-#include "mountains_128x64_rgb565.h"
-#include "DragonShield.h"
-#include "AnimeGirl.h"
-#include "ZeldaLogo.h"
-#include "rainbowripple_128x64_rgb565.h"
-#include "demovideo.h"
+//#include "mountains_128x64_rgb565.h"
+//#include "DragonShield.h"
+//#include "AnimeGirl.h"
+//#include "ZeldaLogo.h"
+//#include "rainbowripple_128x64_rgb565.h"
+//#include "demovideo.h"
+#include "rainbowripple_256x64.h"
+#include "demovideo_sq.h"
+#include "zeldalogo_sq.h"
+//#include "WalkingRobot.h"
 //#include "demovideo_overlay.h"
 
 #define DATA_BASE_PIN 0
@@ -27,7 +31,7 @@
 #define STROBE_PIN 6
 #define OEN_PIN 7
 
-#define WIDTH 128
+#define WIDTH 256//128
 #define HEIGHT 64
 
 static inline uint32_t gamma_correct_565_888(uint16_t pix) {
@@ -87,15 +91,20 @@ int main() {
     int current_img = 0;
     int current_frame = 0;
     const img_data imgs[] = {
-        {(const uint16_t*)mountains_128x64 , 0, 0},
-        {(const uint16_t*)Dragon_Shield_128x64_rgb565, 0, 0},
-        {(const uint16_t*)Anime_Girl_128x64_rgb565, 0, 0},
-        {(const uint16_t*)zeldalogo_data, 0, 0},
-        {(const uint16_t*)rainbowripple_128x64_rgb565_data, 0, 0},
-        {(const uint16_t*)demovideo_frames_rgb565[0], 191, -10},
+        {(const uint16_t*)rainbowripple_256x64_data, 0, 0},
+        {(const uint16_t*)rainbowripple_256x64_data, 0, 0},
+        {(const uint16_t*)zeldalogo_sq_data, 0, 0},
+        {(const uint16_t*)demovideo_sq_data[0], 120, -20},
+        //{(const uint16_t*)mountains_128x64 , 0, 0},
+        //{(const uint16_t*)Dragon_Shield_128x64_rgb565, 0, 0},
+        //{(const uint16_t*)Anime_Girl_128x64_rgb565, 0, 0},
+        //{(const uint16_t*)zeldalogo_data, 0, 0},
+        //{(const uint16_t*)rainbowripple_128x64_rgb565_data, 0, 0},
+        //{(const uint16_t*)demovideo_frames_rgb565[0], 191, -10},
+        //{(const uint16_t*)WalkingRobot_frames_rgb565[0], 200, -20},
         //{(const uint16_t*)demovideo_overlay_data[0], 192},
     };
-    const int IMG_COUNT = 6;//sizeof(imgs)/sizeof(img_data);
+    const int IMG_COUNT = sizeof(imgs)/sizeof(img_data);
     const uint16_t *img = imgs[current_img].imgptr;
 
     const int frame_size = WIDTH*HEIGHT;

@@ -45,6 +45,15 @@ class ImageCropperApp:
         self.is_sequence_loaded = False # True if video or GIF is loaded
         self.media_file_name = "media" # Used for export filename suggestion
 
+        # Variables for start/end frames
+        self.start_frame_var = tk.StringVar(value="1")
+        self.end_frame_var = tk.StringVar(value="0") # Will be updated to total frames on load
+
+        # Variable for output resolution
+        # Added "Square (256x64)" option
+        self.output_resolution_options = ["128x64", "256x64", "64x128", "128x128", "Square (256x64)"]
+        self.output_resolution_var = tk.StringVar(value=self.output_resolution_options[0]) # Default to 128x64
+
         self.create_widgets()
         self.reset_view_and_selection() # Initial state
 
@@ -94,6 +103,29 @@ class ImageCropperApp:
         self.frame_slider = ttk.Scale(sequence_nav_frame, from_=0, to=0, orient=tk.HORIZONTAL, command=self.on_frame_slider_change, state=tk.DISABLED)
         self.frame_slider.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=10, pady=5)
 
+        # --- Frame Export Range Controls ---
+        frame_range_frame = tk.Frame(self.root, bd=2, relief=tk.RAISED, padx=10, pady=10, bg="#e0e0e0")
+        frame_range_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
+
+        tk.Label(frame_range_frame, text="Export Frames From:", font=("Inter", 10), bg="#e0e0e0").pack(side=tk.LEFT, padx=5)
+        self.start_frame_entry = tk.Entry(frame_range_frame, textvariable=self.start_frame_var, width=5, font=("Inter", 10))
+        self.start_frame_entry.pack(side=tk.LEFT, padx=2)
+
+        tk.Label(frame_range_frame, text="To:", font=("Inter", 10), bg="#e0e0e0").pack(side=tk.LEFT, padx=5)
+        self.end_frame_entry = tk.Entry(frame_range_frame, textvariable=self.end_frame_var, width=5, font=("Inter", 10))
+        self.end_frame_entry.pack(side=tk.LEFT, padx=2)
+
+        # --- Output Resolution Control ---
+        resolution_frame = tk.Frame(self.root, bd=2, relief=tk.RAISED, padx=10, pady=10, bg="#e0e0e0")
+        resolution_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
+
+        tk.Label(resolution_frame, text="Output Resolution:", font=("Inter", 10), bg="#e0e0e0").pack(side=tk.LEFT, padx=5)
+        self.resolution_combobox = ttk.Combobox(resolution_frame, textvariable=self.output_resolution_var,
+                                                values=self.output_resolution_options, state="readonly", font=("Inter", 10), width=15) # Increased width
+        self.resolution_combobox.pack(side=tk.LEFT, padx=5)
+        self.resolution_combobox.bind("<<ComboboxSelected>>", self.on_resolution_change)
+
+
         # --- Progress Indicator Frame ---
         self.progress_frame = tk.Frame(self.root, bd=2, relief=tk.FLAT, padx=10, pady=5, bg="#e0e0e0")
         self.progress_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=5)
@@ -141,7 +173,7 @@ class ImageCropperApp:
         # 1x Preview
         preview1x_container = tk.Frame(preview_frame, bg="#ffffff", bd=2, relief=tk.SUNKEN, padx=5, pady=5)
         preview1x_container.pack(fill=tk.BOTH, expand=True, pady=5)
-        tk.Label(preview1x_container, text="1x Preview (128x64 / 64x128)", font=("Inter", 10, "bold"), bg="#ffffff").pack(pady=2)
+        tk.Label(preview1x_container, text="1x Preview", font=("Inter", 10, "bold"), bg="#ffffff").pack(pady=2)
         self.preview1x_canvas = tk.Canvas(preview1x_container, width=128, height=64, bg="white", bd=1, relief=tk.SOLID)
         self.preview1x_canvas.pack(pady=5)
         self.preview1x_dims_label = tk.Label(preview1x_container, text="", font=("Inter", 8), bg="#ffffff")
@@ -261,10 +293,14 @@ class ImageCropperApp:
             self.frame_slider.config(to=len(self.video_frames) - 1, state=tk.NORMAL)
             self.frame_slider.set(self.current_frame_index)
             self.update_frame_label()
+            self.start_frame_var.set("1")
+            self.end_frame_var.set(str(len(self.video_frames)))
         else:
             self.frame_slider.config(to=0, state=tk.DISABLED)
             self.frame_slider.set(0)
             self.frame_label.config(text="Frame: -/-")
+            self.start_frame_var.set("1")
+            self.end_frame_var.set("0") # Reset for single image
 
 
     def draw_canvas(self):
@@ -352,23 +388,31 @@ class ImageCropperApp:
         if not self.selected_image_data:
             return
 
-        target_width = self.selected_image_data.width
-        target_height = self.selected_image_data.height
+        # Get the currently selected output resolution
+        res_str = self.output_resolution_var.get()
+        
+        # Determine preview dimensions based on selected resolution
+        if res_str == "Square (256x64)":
+            target_width_preview, target_height_preview = 256, 64
+        else:
+            target_width_preview, target_height_preview = map(int, res_str.split('x'))
 
         # 1x Preview
+        # Use the selected_image_data, which is already at the target resolution
         preview1x_img_tk = ImageTk.PhotoImage(self.selected_image_data)
-        self.preview1x_canvas.config(width=target_width, height=target_height)
+        self.preview1x_canvas.config(width=target_width_preview, height=target_height_preview)
         self.preview1x_canvas.create_image(0, 0, anchor=tk.NW, image=preview1x_img_tk)
         self.preview1x_canvas.image = preview1x_img_tk # Keep reference
-        self.preview1x_dims_label.config(text=f"{target_width}x{target_height}")
+        self.preview1x_dims_label.config(text=f"{target_width_preview}x{target_height_preview}")
 
         # 2x Preview
-        scaled_2x_img = self.selected_image_data.resize((target_width * 2, target_height * 2), Image.NEAREST)
+        scaled_2x_img = self.selected_image_data.resize((target_width_preview * 2, target_height_preview * 2), Image.NEAREST)
         preview2x_img_tk = ImageTk.PhotoImage(scaled_2x_img)
-        self.preview2x_canvas.config(width=target_width * 2, height=target_height * 2)
+        self.preview2x_canvas.config(width=target_width_preview * 2, height=target_height_preview * 2)
         self.preview2x_canvas.create_image(0, 0, anchor=tk.NW, image=preview2x_img_tk)
         self.preview2x_canvas.image = preview2x_img_tk # Keep reference
-        self.preview2x_dims_label.config(text=f"{target_width * 2}x{target_height * 2}")
+        self.preview2x_dims_label.config(text=f"{target_width_preview * 2}x{target_height_preview * 2}")
+
 
     def reset_view_and_selection(self):
         if not self.transformed_image:
@@ -576,7 +620,13 @@ class ImageCropperApp:
             new_width = self.selection_rect['width']
             new_height = self.selection_rect['height']
 
-            aspect_ratio_val = 2 if self.selection_rect['aspectRatio'] == '2:1' else 0.5
+            # Get target aspect ratio from selected output resolution
+            res_str = self.output_resolution_var.get()
+            if res_str == "Square (256x64)":
+                target_aspect_ratio = 1.0 # Selection is square
+            else:
+                target_width_res, target_height_res = map(int, res_str.split('x'))
+                target_aspect_ratio = target_width_res / target_height_res
 
             if self.active_handle == 'tl':
                 new_x = current_img_x
@@ -607,11 +657,15 @@ class ImageCropperApp:
                 new_y += new_height
                 new_height = abs(new_height)
 
-            # Enforce aspect ratio
-            if self.selection_rect['aspectRatio'] == '2:1':
-                new_height = new_width / aspect_ratio_val
-            else: # '1:2'
-                new_width = new_height / aspect_ratio_val
+            # Enforce selected output resolution aspect ratio
+            if new_width > 0 and new_height > 0:
+                current_aspect = new_width / new_height
+                if abs(current_aspect - target_aspect_ratio) > 0.01: # Check if significantly different
+                    # Adjust based on which dimension changed more
+                    if abs(current_img_x - self.fixed_point_x) > abs(current_img_y - self.fixed_point_y):
+                        new_height = new_width / target_aspect_ratio
+                    else:
+                        new_width = new_height * target_aspect_ratio
 
             # Clamp to transformed image boundaries
             new_x = max(0, min(new_x, self.transformed_image.width))
@@ -628,18 +682,22 @@ class ImageCropperApp:
             current_selection_width = mouse_x - self.new_selection_start_x
             current_selection_height = mouse_y - self.new_selection_start_y
 
-            target_ratio_2_1 = 2
-            target_ratio_1_2 = 0.5
+            # Get target aspect ratio from selected output resolution
+            res_str = self.output_resolution_var.get()
+            if res_str == "Square (256x64)":
+                target_aspect_ratio = 1.0 # Selection is square
+            else:
+                target_width_res, target_height_res = map(int, res_str.split('x'))
+                target_aspect_ratio = target_width_res / target_height_res
 
             effective_width = current_selection_width
             effective_height = current_selection_height
 
-            if abs(current_selection_width) > abs(current_selection_height):
-                effective_height = current_selection_width / target_ratio_2_1
-                self.selection_rect['aspectRatio'] = '2:1'
+            # Adjust based on the target aspect ratio
+            if abs(current_selection_width) > abs(current_selection_height * target_aspect_ratio):
+                effective_height = current_selection_width / target_aspect_ratio
             else:
-                effective_width = current_selection_height / target_ratio_1_2
-                self.selection_rect['aspectRatio'] = '1:2'
+                effective_width = current_selection_height * target_aspect_ratio
 
             final_width = abs(effective_width)
             final_height = abs(effective_height)
@@ -706,6 +764,24 @@ class ImageCropperApp:
             return "sizing nesw"
         return "arrow"
 
+    def on_resolution_change(self, event=None):
+        """Called when a new resolution is selected from the combobox."""
+        res_str = self.output_resolution_var.get()
+        
+        # Set the aspect ratio for selection based on the chosen output resolution
+        if res_str == "128x64" or res_str == "256x64":
+            self.selection_rect['aspectRatio'] = '2:1'
+        elif res_str == "64x128":
+            self.selection_rect['aspectRatio'] = '1:2'
+        elif res_str == "128x128" or res_str == "Square (256x64)": # Square selection for 128x128 and Square (256x64)
+            self.selection_rect['aspectRatio'] = '1:1'
+        else:
+            self.selection_rect['aspectRatio'] = 'none' # Fallback, though current options cover all cases
+
+        # Re-process the current selection to update previews with new resolution
+        self.process_selection()
+        self.draw_canvas() # Redraw canvas to potentially update selection rectangle aspect ratio visually
+
     def process_selection(self, image_to_process=None):
         """
         Processes the selected rectangular area.
@@ -742,11 +818,33 @@ class ImageCropperApp:
 
         cropped_img = source_image.crop((x, y, x + width, y + height))
 
-        target_width, target_height = 128, 64
-        if self.selection_rect['aspectRatio'] == '1:2':
-            target_width, target_height = 64, 128
+        res_str = self.output_resolution_var.get()
         
-        scaled_img = cropped_img.resize((target_width, target_height), Image.LANCZOS)
+        if res_str == "Square (256x64)":
+            # Ensure the cropped image is square, then resize it to 128x128 for consistent splitting
+            min_dim = min(cropped_img.width, cropped_img.height)
+            # Crop to a perfect square from the top-left of the current cropped_img
+            square_cropped_img = cropped_img.crop((0, 0, min_dim, min_dim))
+            
+            # Now, resize this square image to 128x128 as an intermediate step
+            scaled_square_img = square_cropped_img.resize((128, 128), Image.LANCZOS)
+
+            # Split the 128x128 square image into top (128x64) and bottom (128x64) halves
+            top_half_img = scaled_square_img.crop((0, 0, 128, 64))
+            bottom_half_img = scaled_square_img.crop((0, 64, 128, 128))
+
+            # Create a new 256x64 image
+            final_img = Image.new('RGB', (256, 64))
+            
+            # Paste the top half to the left (0,0) and the bottom half to the right (128,0)
+            final_img.paste(top_half_img, (0, 0))
+            final_img.paste(bottom_half_img, (128, 0))
+            
+            scaled_img = final_img
+        else:
+            # For other resolutions, directly resize
+            target_width, target_height = map(int, res_str.split('x'))
+            scaled_img = cropped_img.resize((target_width, target_height), Image.LANCZOS)
         
         if image_to_process is None: # Only update previews if processing the displayed image
             self.selected_image_data = scaled_img
@@ -789,23 +887,43 @@ class ImageCropperApp:
         The actual export logic, run in a separate thread to keep the GUI responsive.
         Writes frames incrementally to the file.
         """
-        width, height = 0, 0
-        total_frames = 0
+        res_str = self.output_resolution_var.get()
+        if res_str == "Square (256x64)":
+            target_width, target_height = 256, 64
+        else:
+            target_width, target_height = map(int, res_str.split('x'))
+
+        total_frames_to_export = 0
+        start_idx = 0
+        end_idx = 0
 
         try:
             if self.is_sequence_loaded and self.video_frames:
-                total_frames = len(self.video_frames)
-                self.root.after(0, lambda: self.progress_bar.config(maximum=total_frames))
+                total_available_frames = len(self.video_frames)
                 
-                # Process the first frame to get dimensions before writing header
-                first_processed_frame = self.process_selection(image_to_process=self.video_frames[0])
-                if not first_processed_frame:
-                    self.root.after(0, lambda: messagebox.showerror("Error", "Could not process the first frame to determine dimensions for export."))
+                # Get and validate start/end frames from UI
+                try:
+                    start_frame = int(self.start_frame_var.get())
+                    end_frame = int(self.end_frame_var.get())
+                except ValueError:
+                    self.root.after(0, lambda: messagebox.showerror("Export Error", "Start and End Frame inputs must be valid integers."))
                     return
 
-                width = first_processed_frame.width
-                height = first_processed_frame.height
-                num_elements_per_frame = width * height * 2 # 2 bytes per pixel for RGB565
+                if not (1 <= start_frame <= total_available_frames and 1 <= end_frame <= total_available_frames):
+                    self.root.after(0, lambda: messagebox.showerror("Export Error", f"Start/End Frame must be between 1 and {total_available_frames}."))
+                    return
+                
+                if start_frame > end_frame:
+                    self.root.after(0, lambda: messagebox.showerror("Export Error", "Start Frame cannot be greater than End Frame."))
+                    return
+                
+                start_idx = start_frame - 1 # Convert to 0-based index
+                end_idx = end_frame # end_idx is exclusive in range()
+                total_frames_to_export = end_idx - start_idx
+
+                self.root.after(0, lambda: self.progress_bar.config(maximum=total_frames_to_export))
+                
+                num_elements_per_frame = target_width * target_height * 2 # 2 bytes per pixel for RGB565
 
                 array_name = f"{self.media_file_name}_frames_rgb565"
                 base_name = os.path.splitext(os.path.basename(file_path))[0].upper().replace('.', '_').replace('-', '_')
@@ -816,17 +934,19 @@ class ImageCropperApp:
                     f.write(f"#define {base_name}_H\n\n")
                     f.write("#include <stdint.h>\n\n")
                     f.write(f"// Media: {self.media_file_name} (Video/GIF)\n")
-                    f.write(f"// Number of frames: {total_frames}\n")
-                    f.write(f"// Resolution per frame: {width}x{height}\n")
+                    f.write(f"// Number of frames: {total_frames_to_export}\n")
+                    f.write(f"// Resolution per frame: {target_width}x{target_height}\n") # Use selected resolution
                     f.write("// Format: RGB565 (Little Endian)\n")
                     f.write("// Generated by Image/Video/GIF Cropper and RGB565 Exporter Tool\n\n")
-                    f.write(f"static const uint8_t __attribute__((aligned(4))) {array_name}[{total_frames}][{num_elements_per_frame}] = {{\n")
+                    f.write(f"static const uint8_t __attribute__((aligned(4))) {array_name}[{total_frames_to_export}][{num_elements_per_frame}] = {{\n")
 
                     # Write frames incrementally
-                    for i, frame_pil_image in enumerate(self.video_frames):
-                        self.root.after(0, lambda idx=i: self._update_progress_ui(idx + 1, total_frames))
+                    for i in range(start_idx, end_idx):
+                        current_export_frame_num = i - start_idx + 1
+                        self.root.after(0, lambda idx=current_export_frame_num: self._update_progress_ui(idx, total_frames_to_export))
 
-                        processed_frame = self.process_selection(image_to_process=frame_pil_image)
+                        # Pass target_width and target_height to process_selection explicitly for consistency
+                        processed_frame = self.process_selection(image_to_process=self.video_frames[i])
                         if processed_frame:
                             frame_bytes = self.convert_image_to_rgb565_bytes(processed_frame)
                             f.write("    {\n")
@@ -839,7 +959,7 @@ class ImageCropperApp:
                                 if (j + 1) % 16 == 0 and j < len(frame_bytes) - 1:
                                     f.write('\n')
                             f.write("\n    }")
-                            if i < total_frames - 1:
+                            if i < end_idx - 1: # Check against end of selected range
                                 f.write(",\n")
                             else:
                                 f.write("\n")
@@ -855,8 +975,9 @@ class ImageCropperApp:
                     return
 
                 rgb565_bytes = self.convert_image_to_rgb565_bytes(self.selected_image_data)
-                width = self.selected_image_data.width
-                height = self.selected_image_data.height
+                # Use the selected output resolution for the header
+                width = target_width
+                height = target_height
 
                 base_name = os.path.splitext(os.path.basename(file_path))[0].upper().replace('.', '_').replace('-', '_')
                 
@@ -865,7 +986,7 @@ class ImageCropperApp:
                     f.write(f"#define {base_name}_H\n\n")
                     f.write("#include <stdint.h>\n\n")
                     f.write(f"// Media: {self.media_file_name} (Image)\n")
-                    f.write(f"// Resolution: {width}x{height}\n")
+                    f.write(f"// Resolution: {width}x{height}\n") # Use selected resolution
                     f.write("// Format: RGB565 (Little Endian)\n")
                     f.write("// Generated by Image/Video/GIF Cropper and RGB565 Exporter Tool\n\n")
                     f.write(f"static const uint8_t __attribute__((aligned(4))) {base_name.lower()}_data[] = {{\n")
@@ -894,22 +1015,17 @@ class ImageCropperApp:
             messagebox.showinfo("Info", "Please select an area first.")
             return
 
-        # Determine file name suggestion based on media type
-        if self.is_sequence_loaded and self.video_frames:
-            # For sequences, we need to process the first frame to get dimensions for the suggested filename
-            # This is a quick operation, so it's fine on the main thread.
-            temp_processed_frame = self.process_selection(image_to_process=self.video_frames[0])
-            if temp_processed_frame:
-                suggested_width = temp_processed_frame.width
-                suggested_height = temp_processed_frame.height
-                file_name_suggestion = f"{self.media_file_name}_frames_{suggested_width}x{suggested_height}_rgb565.h"
-            else:
-                file_name_suggestion = f"{self.media_file_name}_frames_rgb565.h" # Fallback
+        # Determine file name suggestion based on media type and selected output resolution
+        res_str = self.output_resolution_var.get()
+        if res_str == "Square (256x64)":
+            target_width, target_height = 256, 64
         else:
-            if self.selected_image_data:
-                file_name_suggestion = f"{self.media_file_name}_{self.selected_image_data.width}x{self.selected_image_data.height}_rgb565.h"
-            else:
-                file_name_suggestion = f"{self.media_file_name}_rgb565.h" # Fallback
+            target_width, target_height = map(int, res_str.split('x'))
+
+        if self.is_sequence_loaded and self.video_frames:
+            file_name_suggestion = f"{self.media_file_name}_frames_{target_width}x{target_height}_rgb565.h"
+        else:
+            file_name_suggestion = f"{self.media_file_name}_{target_width}x{target_height}_rgb565.h"
 
         # Prompt for file path on the main thread BEFORE starting heavy processing
         file_path = filedialog.asksaveasfilename(
